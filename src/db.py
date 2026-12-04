@@ -1,6 +1,7 @@
 import logging
+from datetime import datetime
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import psycopg2
 from psycopg2.extras import RealDictCursor, execute_values
@@ -109,6 +110,41 @@ def fetch_unembedded_papers(limit: int = 100) -> List[Dict]:
         return [dict(r) for r in cur.fetchall()]
 
 
+def fetch_recent_papers(
+    limit: int = 5,
+    category: Optional[str] = None,
+    published_after: Optional[datetime] = None,
+) -> List[Dict]:
+    clauses = ["1=1"]
+    params: List = []
+    if category:
+        clauses.append("%s = ANY(categories)")
+        params.append(category)
+    if published_after:
+        clauses.append("published_date >= %s")
+        params.append(published_after)
+
+    params.append(limit)
+    query = f"""
+        SELECT arxiv_id, title, abstract, authors, primary_category,
+               categories, published_date, arxiv_url
+        FROM papers
+        WHERE {' AND '.join(clauses)}
+        ORDER BY published_date DESC
+        LIMIT %s;
+    """
+    with get_connection() as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute(query, tuple(params))
+        rows = []
+        for r in cur.fetchall():
+            item = dict(r)
+            if isinstance(item.get("published_date"), datetime):
+                item["published_date"] = item["published_date"].isoformat()
+            item["score"] = 1.0
+            rows.append(item)
+        return rows
+
+
 def mark_papers_embedded(arxiv_ids: List[str]) -> int:
     if not arxiv_ids:
         return 0
@@ -123,13 +159,3 @@ def mark_papers_embedded(arxiv_ids: List[str]) -> int:
         updated = cur.rowcount
         conn.commit()
         return updated
-
-
-if __name__ == "__main__":
-    from src.arxiv_client import fetch_latest_papers
-
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
-    ensure_schema("/opt/airflow/sql/01_schema_and_views.sql")
-    papers = fetch_latest_papers(ARXIV_CATEGORIES, ARXIV_MAX_RESULTS)
-    stats = upsert_papers(papers)
-    print("\n✅ Ingestion Summary:", stats)
