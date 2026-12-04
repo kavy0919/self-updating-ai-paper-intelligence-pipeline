@@ -1,0 +1,8 @@
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+logs/
+postgres_data/
+weaviate_data/
+.DS_Store
